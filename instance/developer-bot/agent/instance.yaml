@@ -21,24 +21,13 @@ env:
   BOT_LABEL: obsint-processing-ai
   BOT_CONFIG_PATH: instance/developer-bot
   BOT_EXECUTION_ENGINE: coordinator
-# Placeholder for the gate 3 secret wiring: PROXY_URL selects the obs-int
-# team services gateway through its new authenticated Route (gate 2), since
-# this profile needs the isolated GlitchTip identity. The URL lands as the
-# tier-2 Kubernetes Secret obsint-rehor-proxy-url (app-interface, ESO
-# dataFrom.extract from the vault proxy-url object); the extract preserves
-# the vault object's property names, so the key below must be the actual
-# synced key name, taken from the vault object — not guessed. Wiring stays
-# commented until the ExternalSecret syncs and the key name is confirmed;
-# a live reference fails rendering (fail-closed) while the Secret or key is
-# missing. The GlitchTip org token itself stays proxy-side in the existing
-# obsint-processing-glitchtip Secret (gate 2) — auth is proxy-injected,
-# never a sandbox env var, and nothing GlitchTip-related is copied to
-# tier 2. The GlitchTip host is derived from the selected gateway; there is
-# no GLITCHTIP_API_URL override. Requires
-# AGENT_DISPATCHER_PROFILE_GATEWAY_ENABLED on the dispatcher (#700).
-#sandbox:
-#  env:
-#    PROXY_URL: "${{ secret('obsint-rehor-proxy-url', '<source-key-from-proxy-url-object>') }}"
+# Tier-2 config secret refs (gate 3): PROXY_URL selects the obs-int services
+# gateway (GlitchTip/registry auth stays gateway-side, never a sandbox env),
+# SLACK_WEBHOOK_URL keeps the existing CVE destination.
+sandbox:
+  env:
+    PROXY_URL: "${{ secret('obsint-rehor-proxy-url', 'proxy-url') }}"
+    SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor-slack-webhooks', 'ctibor-cve-watchduty-slack-webhook') }}"
 # Declarative preflights (REHOR-231): the shared jira-sprint default set plus
 # this instance's CVE review resumption, executed by the dispatcher's TS
 # engine (@rehor/preflights) instead of the workflow's Python set.
@@ -48,8 +37,6 @@ preflights:
   - id: jira-sprint
     with:
       label: obsint-processing-ai
-  # No per-instance email override is declared: the shared tier-1
-  # devbot-secrets jira-email remains the default (gate 7).
   - obsint-cve-ci-review
 # Legacy KEDA window of devbot-obsint-processing (app-interface obsint-deploy):
 # the dispatcher starts no sessions outside it; in-flight sessions drain.

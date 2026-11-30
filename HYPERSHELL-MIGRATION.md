@@ -64,37 +64,39 @@ the other instance migrations because of the proxy and secret dependencies.
    never copied to Tier 2; auth is proxy-injected, never a sandbox env
    var. The legacy bot deployments and KEDA scalers stay untouched until
    cutover. The Route PRs must merge before any dispatcher enablement.
-3. **Secret wiring (hard gate, not in this PR).** App-interface (!221012)
-   materializes exactly two tier-2 Kubernetes Secrets via External Secrets
-   Operator `dataFrom.extract`: `obsint-rehor-proxy-url` (from the vault
-   `proxy-url` object) and `obsint-rehor-slack-webhooks` (from the vault
-   `slack-webhooks` object). `dataFrom.extract` preserves the vault
-   objects' property names, so secret references must use the actual
-   synced keys, taken from the vault objects — not guessed; the vault path
-   itself stays out of this repository. The existing gateway-side
-   credentials — GlitchTip (`obsint-processing-glitchtip`) and
-   registry.redhat.io (`obsint-processing-registry-redhat`) — stay
-   proxy-side and are NOT copied to tier 2 (gate 2); sandbox access to
-   those services flows through the selected gateway with proxy-injected
-   auth. Agent-side Slack follows the established Tier 2 pattern
-   (`sandbox.env` `SLACK_WEBHOOK_URL` and the weekly-status override as
-   secret references into `obsint-rehor-slack-webhooks`, sends routed
-   through the memory server). The only dispatcher-side Slack consumers
-   are the preflights' no-session reports (jenkins-status skip-path
-   compact reports, the weekly-status Friday announcement), which need
-   `AGENT_DISPATCHER_SLACK_WEBHOOKS` wiring or degrade to the ported
-   no-webhook path. Jenkins instance endpoints are non-secret deployment
-   parameters (`AGENT_DISPATCHER_JENKINS_INSTANCES`). The
-   preflight-parameter secret rendering (#694) also makes secret-backed
-   `with:` values a concrete option for the watchduty Slack with-params.
-   Placeholder comments in the three instance `instance.yaml` files mark
-   exactly where the secret rendering will land — the `sandbox.env`
-   PROXY_URL/Slack blocks and the commented with-param forms — targeting
-   the two Secret names above; they stay commented until the
-   ExternalSecrets sync and the actual key names are confirmed, because
-   a live reference fails rendering (fail-closed) at deploy time while
-   the Secret or key is missing. No secret values, paths, or live
-   references belong in this repository.
+3. **Secret wiring (hard gate; refs in this PR, Secrets in app-interface).**
+   App-interface (!221012) materializes exactly two tier-2 Kubernetes
+   Secrets via External Secrets Operator `dataFrom.extract`:
+   `obsint-rehor-proxy-url` (from the vault `proxy-url` object) and
+   `obsint-rehor-slack-webhooks` (from the vault `slack-webhooks`
+   object). `dataFrom.extract` preserves the vault objects' property
+   names, so the active secret references in the three instance
+   `instance.yaml` files use the known synced keys: `proxy-url` for the
+   proxy URL object, and the existing legacy app-interface Slack field
+   names `ctibor-cve-watchduty-slack-webhook` /
+   `spytihnev-slack-webhook` for the webhooks (developer-bot and the
+   weekly-status override use the CVE webhook; watchduty default reports
+   use the #ccx-dev-notifications webhook). The vault path itself stays
+   out of this repository. The references are live: while the
+   ExternalSecrets are unsynced, rendering fails closed at deploy time,
+   which is the desired state until !221012 merges — and safe, because
+   this repository is not yet in the dispatcher's config repos. The
+   existing gateway-side credentials — GlitchTip
+   (`obsint-processing-glitchtip`) and registry.redhat.io
+   (`obsint-processing-registry-redhat`) — stay gateway-side and are NOT
+   copied to tier 2 (gate 2); sandbox access to those services flows
+   through the selected gateway with proxy-injected auth. There is no
+   GlitchTip sandbox env var: the GlitchTip host is derived from
+   `PROXY_URL` in sandbox mode, and the org token never leaves the
+   gateway. Agent-side Slack follows the established Tier 2 pattern
+   (`sandbox.env` `SLACK_WEBHOOK_URL` plus the weekly-status override),
+   and the watchduty preflights' Slack with-params
+   (`obsint-jenkins-status` `webhook`, `obsint-weekly-status-update`
+   `webhook`/`weeklyStatusWebhook`, #701) are declared as secret
+   references into `obsint-rehor-slack-webhooks`. Jenkins instance
+   endpoints are non-secret deployment parameters
+   (`AGENT_DISPATCHER_JENKINS_INSTANCES`). No secret values or paths
+   belong in this repository.
 4. Dispatcher runtime wiring: a writable persistent preflight state directory
    (self-throttle and weekly-marker bookkeeping) and network egress from the
    dispatcher to the Jenkins hosts and the Slack webhook endpoint.
@@ -115,9 +117,7 @@ the other instance migrations because of the proxy and secret dependencies.
    identity is a deployment secret); validate assigned-ticket behavior before
    cutover. The shared tier-1 `devbot-secrets` `jira-email` remains the
    default identity; this migration declares no per-instance email override
-   and introduces no new vault object for it — the vault and Jenkins updates
-   are being pushed separately. Until those land, the pass stays
-   unconfigured.
+   and introduces no new vault object for it.
 8. **obsint-cve-scan #107 parity (hard gate).** The Rehor TS port of the
    groomer's `obsint-cve-scan` preflight predates upstream #107: the legacy
    Python preflight in this repository now also surfaces `Security`/

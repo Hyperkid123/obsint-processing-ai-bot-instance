@@ -172,6 +172,33 @@ def test_oauth_services_sidecar_auth_contract() -> None:
     }]
 
 
+def test_oauth_services_skip_auth_regex_exact_v2_ping_only() -> None:
+    objects = _render()
+    sidecar = next(
+        c for c in _deployment(objects)["spec"]["template"]["spec"]["containers"]
+        if c["name"] == "oauth-services"
+    )
+    args = sidecar["args"]
+
+    # Exact Docker API version ping only: Skopeo 1.24 needs the mux's
+    # challenge-only 401 before it sends its bearer.
+    assert "--skip-auth-regex=^/v2/$" in args
+
+    # No broader bypass: /v2/ prefixes, wildcards, or any other path must
+    # keep requiring the dispatcher bearer at the sidecar. Compare full
+    # regex values; the exact arg legitimately contains "/v2/".
+    skip_args = [a for a in args if a.startswith("--skip-auth-regex=")]
+    assert skip_args == ["--skip-auth-regex=^/v2/$"]
+    for forbidden in (
+        "--skip-auth-regex=/v2/.*",
+        "--skip-auth-regex=/v2/",
+        "--skip-auth-regex=/v2",
+        "--skip-auth-regex=^/v2",
+        "--skip-auth-regex=/v2/registry",
+    ):
+        assert forbidden not in skip_args
+
+
 def test_proxy_env_gains_gateway_flag_and_api_urls() -> None:
     objects = _render({"AGENT_HTTP_GATEWAY_ENABLED": "true"})
     proxy = next(

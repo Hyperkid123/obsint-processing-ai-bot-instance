@@ -51,6 +51,14 @@ Mirrors the reviewed shared-proxy template in `OpenShift-Fleet/rehor`
   delivers to sandboxed agents.
 - The mux itself never validates bearers; the sidecar is the authentication
   boundary.
+- One exception: `--skip-auth-regex=^/v2/$` allows unauthenticated access to
+  the exact Docker API version ping `/v2/` only. Skopeo 1.24 always opens
+  with an unauthenticated `GET /v2/` and only sends its
+  `--src-registry-token` bearer after receiving a `WWW-Authenticate:
+  Bearer` challenge. The Rehor mux answers that exact path with a
+  challenge-only 401 — it returns no data and contacts no upstream. All
+  pull paths (`/v2/registry.redhat.io/**`) and every other route still
+  require the dispatcher bearer at the sidecar.
 
 ## Projected API token (important)
 

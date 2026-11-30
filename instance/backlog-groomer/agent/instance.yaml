@@ -16,6 +16,14 @@ env:
   BOT_CONFIG_PATH: instance/backlog-groomer
   BOT_INCLUDE_BACKLOG: 'true'
   BOT_EXECUTION_ENGINE: coordinator
+# Placeholder for the gate 3 secret wiring (names provisional pending the
+# vault wiring decision; wiring lands with this pin or later, gated on the
+# tier-2 Kubernetes Secret existing — rendering fails closed while it is
+# missing): agent-side notification Slack webhook via the Tier 2 sandbox.env
+# pattern.
+#sandbox:
+#  env:
+#    SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor', 'slack-webhook-url') }}"
 # Declarative preflights (REHOR-231): the complete set for this instance,
 # executed by the dispatcher's TS engine (@rehor/preflights) instead of the
 # workflow's Python set.

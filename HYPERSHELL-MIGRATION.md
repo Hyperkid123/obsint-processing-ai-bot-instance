@@ -31,16 +31,25 @@ the other instance migrations because of the proxy and secret dependencies.
    `env`), and the obsint preflights port (#670) are merged; deploy a dispatcher
    image containing them. Older dispatchers ignore top-level `env` and cannot
    run the declared preflights. The `dev-bot` submodule is pinned to merged Rehor
-   master `b1d4f0e` (#697 tip), which carries the env-unit preflight handling,
+   master `6ad582c` (#701 tip), which carries the env-unit preflight handling,
    native sandbox environment delivery, Tier 2 `sandbox.env` secret rendering,
-   and, added since the previous pin, rendering of `${{ secret(...) }}`
-   placeholders in preflight `with:` parameters (#694), coordinator forwarding
-   of workflow environment variables (#691), constrained per-profile egress
-   requests (#690), durable memory-server task documents (#693), and
-   runtime-agnostic GitLab transport guidance (#695). The range also adds the
-   Renovate preflights (#689), which this repository does not declare, plus
-   Fabric-only preflight fixes (#692, #697) and a deploy-side devbot-proxy
-   memory-limit bump (#696), none of which affect these profiles.
+   rendering of `${{ secret(...) }}` placeholders in preflight `with:`
+   parameters (#694), coordinator forwarding of workflow environment
+   variables (#691), constrained per-profile egress requests (#690), durable
+   memory-server task documents (#693), and runtime-agnostic GitLab transport
+   guidance (#695), plus the Renovate preflights (#689), which this
+   repository does not declare, Fabric-only preflight fixes (#692, #697), and
+   a deploy-side devbot-proxy memory-limit bump (#696), none of which affect
+   these profiles. Added since the previous pin (`b1d4f0e`): the
+   `obsint-cve-scan` security-label candidate scan (#698 — the Rehor side of
+   gate 8), per-profile services gateway selection through the reserved,
+   secret-renderable `sandbox.env` `PROXY_URL` (#700), the literal
+   `secret()` grammar with provenance checks and the obsint Slack webhook
+   with-params — `obsint-jenkins-status` `webhook` and
+   `obsint-weekly-status-update` `webhook`/`weeklyStatusWebhook` (#701) —
+   and profile-declared egress granted directly behind
+   `AGENT_DISPATCHER_PUBLIC_EGRESS_ENABLED`, removing the approval registry
+   (#699).
 2. **Separate proxy decision (hard gate).** The obsint bots currently run
    their own team proxy with a different credential set than the shared
    platform services (Glitchtip, registry auth, git-auth, GitLab TLS
@@ -50,14 +59,20 @@ the other instance migrations because of the proxy and secret dependencies.
    gateway's (same `devbot-secrets` keys and GCP project), so the real
    differences are the GlitchTip org token (`ccx`) and the
    registry.redhat.io account (the shared proxy's registry listener is
-   currently disabled — a wiring-only fix). Options: swap the shared
-   gateway's GlitchTip credential, wire registry credentials into the
-   shared proxy, or keep an isolated GlitchTip identity via a dedicated
-   team gateway — which additionally needs per-profile gateway selection
-   (reserved, secret-renderable `sandbox.env` `PROXY_URL`, in development
-   in Rehor) plus a services Route and the oauth-services contract on the
-   team proxy template. Resolve and document before any dispatcher
-   enablement.
+   currently disabled — a wiring-only fix). The sandbox path needs no
+   proxy-side changes in this repository: dispatcher sandboxes reach
+   external systems through the existing shared services gateway, whose
+   authenticated public Route is already live on stage
+   (`AGENT_DISPATCHER_SERVICE_GATEWAY_URL`), and the legacy
+   deployments — including the team proxy, which the sandboxes
+   supersede at cutover — stay untouched. The one open credential item
+   is the isolated GlitchTip identity: if the team confirms it, the
+   path is a platform-side dedicated gateway selected per profile via
+   the reserved, secret-renderable `sandbox.env` `PROXY_URL` (Rehor
+   #700, merged and carried by this pin; the dispatcher-side
+   `AGENT_DISPATCHER_PROFILE_GATEWAY_ENABLED` flag lands with the
+   dispatcher image bump), never a change to a legacy template.
+   Resolve and document before any dispatcher enablement.
 3. **Secret wiring (hard gate, not in this PR).** Agent-side Slack follows
    the established Tier 2 pattern (`sandbox.env` `SLACK_WEBHOOK_URL` and the
    weekly-status override as secret references, sends routed through the
@@ -73,13 +88,18 @@ the other instance migrations because of the proxy and secret dependencies.
    path depends on the gateway decision in gate 2. The
    preflight-parameter secret rendering (#694) also makes secret-backed
    `with:` values a concrete option here (see gate 7) once the vault wiring
-   is decided. No secret values, paths, or references belong in this
-   repository.
+   is decided. Placeholder comments in the three instance `instance.yaml`
+   files mark exactly where the secret rendering will land — the
+   `sandbox.env` Slack/GlitchTip/PROXY_URL blocks and the commented
+   with-param forms — with provisional names; they stay commented until the
+   tier-2 Kubernetes Secret exists, because a live reference fails rendering
+   (fail-closed) at deploy time while the Secret is missing. No secret
+   values, paths, or live references belong in this repository.
 4. Dispatcher runtime wiring: a writable persistent preflight state directory
    (self-throttle and weekly-marker bookkeeping) and network egress from the
    dispatcher to the Jenkins hosts and the Slack webhook endpoint.
 5. Promote a runner image built from the pinned `dev-bot` submodule
-   (`b1d4f0e`) and verify the configured `latest` tag resolves to it. The
+   (`6ad582c`) and verify the configured `latest` tag resolves to it. The
    dispatcher checks out the config repository and its pinned submodule
    separately from the baked runner image; their contents must stay compatible.
 6. Schedule parity: each profile's `schedule:` declaration now mirrors its
@@ -95,15 +115,19 @@ the other instance migrations because of the proxy and secret dependencies.
    identity is a deployment secret); validate assigned-ticket behavior before
    cutover. The pinned runtime's preflight-parameter secret rendering (#694)
    makes a `${{ secret(...) }}` `email` with-param a concrete option here once
-   the gate 3 vault wiring is decided; until then the pass stays unconfigured.
+   the gate 3 vault wiring is decided; a commented placeholder next to the
+   developer-bot `jira-sprint` entry marks the future form (provisional
+   name). Until then the pass stays unconfigured.
 8. **obsint-cve-scan #107 parity (hard gate).** The Rehor TS port of the
    groomer's `obsint-cve-scan` preflight predates upstream #107: the legacy
    Python preflight in this repository now also surfaces `Security`/
-   `SecurityTracking`-labeled CVE candidates, but the registered TS preflight
-   does not, so enabling the dispatcher before the port lands would silently
-   drop security-label grooming. The Rehor-side port
-   (OpenShift-Fleet/rehor#698) must merge and be pinned here before
-   dispatcher enablement.
+   `SecurityTracking`-labeled CVE candidates. The Rehor-side port
+   (OpenShift-Fleet/rehor#698) is merged, and this pin (`6ad582c`) carries
+   it — the dispatcher-side schema now defaults `security_labels` to
+   `Security`/`SecurityTracking`, matching the legacy Python. What remains
+   is deploying a dispatcher image built from this pin; enabling the
+   dispatcher on an older image would still silently drop security-label
+   grooming.
 9. Validation cycles: no-work cycle; watchduty new-failure and
    recovery/cleanup cycles including the compact Slack report; mintmaker
    triage and merged-PR cleanup; weekly-status Friday announce and Monday

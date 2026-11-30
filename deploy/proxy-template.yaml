@@ -217,7 +217,7 @@ objects:
           # /v2/registry.redhat.io/** stay bearer-authenticated above.
           # Single flag: avoids oauth-proxy flag-parser ambiguity when
           # --skip-auth-regex is repeated.
-          - --skip-auth-regex=^(/v2/$|/registry\.redhat\.io/containers/sigstore/registry\.redhat\.io/)
+          - '--skip-auth-regex=^(/v2/$|/registry\.redhat\.io/containers/sigstore/registry\.redhat\.io/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*@sha256=[0-9a-f]{64}/signature-[0-9]+$)'
           resources:
             requests:
               cpu: 10m

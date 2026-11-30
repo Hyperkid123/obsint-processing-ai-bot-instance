@@ -185,15 +185,15 @@ def test_oauth_services_skip_auth_regex_ping_and_sigstore_only() -> None:
     # ambiguity when --skip-auth-regex is repeated):
     # 1. Exact Docker API version ping: Skopeo 1.24 needs the mux's
     #    challenge-only 401 before it sends its bearer.
-    # 2. The sigstore namespace under the registry mux prefix: public
-    #    signature metadata, mirroring the legacy anonymous fetch. The
-    #    prefix-only alternative is safe because the mux handler enforces
-    #    GET/HEAD, strict signature path grammar, and a fixed
-    #    registry.redhat.io upstream.
+    # 2. The exact Sigstore object grammar under the registry mux prefix:
+    #    public signature metadata, mirroring the legacy anonymous fetch.
+    #    Keep oauth-proxy's bypass as narrow as the mux handler's validation.
     skip_args = [a for a in args if a.startswith("--skip-auth-regex=")]
     assert skip_args == [
         "--skip-auth-regex=^(/v2/$|/registry\\.redhat\\.io/containers/"
-        "sigstore/registry\\.redhat\\.io/)",
+        "sigstore/registry\\.redhat\\.io/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
+        "(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*@sha256=[0-9a-f]{64}/"
+        "signature-[0-9]+$)",
     ]
 
     # No broader bypass, no unanchored/unescaped variants, and no split
@@ -213,6 +213,8 @@ def test_oauth_services_skip_auth_regex_ping_and_sigstore_only() -> None:
         "registry.redhat.io/",
         "--skip-auth-regex=^/registry\\.redhat\\.io/containers/sigstore/"
         "registry\\.redhat\\.io$",
+        "--skip-auth-regex=^/registry\\.redhat\\.io/containers/sigstore/"
+        "registry\\.redhat\\.io/[a-z0-9]+.*/signature-[0-9]+$",
         "--skip-auth-regex=^/v2/$",
         "--skip-auth-regex=^/registry\\.redhat\\.io/containers/sigstore/"
         "registry\\.redhat\\.io/",

@@ -12,8 +12,25 @@ separate git-auth forward proxy, do not use it), which is in `NO_PROXY`
 so the request goes direct. The proxy adds `Authorization: Bearer <token>` —
 **never pass or log a token.**
 
+In dispatcher sandbox runs (`REHOR_INPUT_SOURCE=sandbox`) with `PROXY_URL`
+set, the helper instead targets the selected public services gateway at
+`<PROXY_URL>/glitchtip`. It attaches the dispatcher-issued opaque
+`BOT_MEMORY_TOKEN` placeholder as `Authorization: Bearer <placeholder>` —
+the same request contract as the other sandbox proxy routes. The
+supervisor substitutes the real short-lived bearer only on the authorized
+outbound request, and the gateway holds the upstream GlitchTip token
+(caller-to-route auth only; no new credential). In sandbox mode `PROXY_URL`
+takes priority over `GLITCHTIP_API_URL`; without it the legacy resolution
+below applies unchanged. **Never pass, print, or log a token or the
+placeholder.**
+
 ## Environment
 
+- `PROXY_URL` — sandbox only: the dispatcher-selected gateway origin (bare
+  HTTPS). With `REHOR_INPUT_SOURCE=sandbox` and `PROXY_URL` present, the
+  base URL is `<PROXY_URL>/glitchtip` and `BOT_MEMORY_TOKEN` must hold the
+  dispatcher's opaque `openshell:resolve:env:` placeholder; anything else
+  (including a real token) fails closed with a fixed, value-free error.
 - `EXECUTOR_ADDR` — selects the team proxy; the helper uses its hostname with
   port 8448. OpenCode preserves this variable. An invalid address is an error.
 - `GLITCHTIP_API_URL` — optional explicit override for local use. When neither

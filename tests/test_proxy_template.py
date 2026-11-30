@@ -172,7 +172,7 @@ def test_oauth_services_sidecar_auth_contract() -> None:
     }]
 
 
-def test_oauth_services_skip_auth_regex_exact_v2_ping_only() -> None:
+def test_oauth_services_skip_auth_regex_ping_and_sigstore_only() -> None:
     objects = _render()
     sidecar = next(
         c for c in _deployment(objects)["spec"]["template"]["spec"]["containers"]
@@ -180,21 +180,42 @@ def test_oauth_services_skip_auth_regex_exact_v2_ping_only() -> None:
     )
     args = sidecar["args"]
 
-    # Exact Docker API version ping only: Skopeo 1.24 needs the mux's
-    # challenge-only 401 before it sends its bearer.
-    assert "--skip-auth-regex=^/v2/$" in args
-
-    # No broader bypass: /v2/ prefixes, wildcards, or any other path must
-    # keep requiring the dispatcher bearer at the sidecar. Compare full
-    # regex values; the exact arg legitimately contains "/v2/".
+    # Exactly one skip-auth exception combining both public paths in a
+    # single anchored alternation (avoids oauth-proxy flag-parser
+    # ambiguity when --skip-auth-regex is repeated):
+    # 1. Exact Docker API version ping: Skopeo 1.24 needs the mux's
+    #    challenge-only 401 before it sends its bearer.
+    # 2. The sigstore namespace under the registry mux prefix: public
+    #    signature metadata, mirroring the legacy anonymous fetch. The
+    #    prefix-only alternative is safe because the mux handler enforces
+    #    GET/HEAD, strict signature path grammar, and a fixed
+    #    registry.redhat.io upstream.
     skip_args = [a for a in args if a.startswith("--skip-auth-regex=")]
-    assert skip_args == ["--skip-auth-regex=^/v2/$"]
+    assert skip_args == [
+        "--skip-auth-regex=^(/v2/$|/registry\\.redhat\\.io/containers/"
+        "sigstore/registry\\.redhat\\.io/)",
+    ]
+
+    # No broader bypass, no unanchored/unescaped variants, and no split
+    # into multiple flags: image pulls (/v2/registry.redhat.io/**) and
+    # all other paths keep requiring the dispatcher bearer at the sidecar.
     for forbidden in (
         "--skip-auth-regex=/v2/.*",
         "--skip-auth-regex=/v2/",
         "--skip-auth-regex=/v2",
         "--skip-auth-regex=^/v2",
         "--skip-auth-regex=/v2/registry",
+        "--skip-auth-regex=/registry.redhat.io/.*",
+        "--skip-auth-regex=/registry.redhat.io/",
+        "--skip-auth-regex=/registry.redhat.io/containers/sigstore/"
+        "registry.redhat.io/",
+        "--skip-auth-regex=^/registry.redhat.io/containers/sigstore/"
+        "registry.redhat.io/",
+        "--skip-auth-regex=^/registry\\.redhat\\.io/containers/sigstore/"
+        "registry\\.redhat\\.io$",
+        "--skip-auth-regex=^/v2/$",
+        "--skip-auth-regex=^/registry\\.redhat\\.io/containers/sigstore/"
+        "registry\\.redhat\\.io/",
     ):
         assert forbidden not in skip_args
 

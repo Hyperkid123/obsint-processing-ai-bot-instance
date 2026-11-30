@@ -205,12 +205,19 @@ objects:
           - --client-secret-file=/var/run/secrets/kubernetes.io/serviceaccount/token
           # Skopeo 1.24 opens every pull with an unauthenticated GET /v2/
           # ping and only sends the bearer after a 401 WWW-Authenticate
-          # Bearer challenge. Exact-match regex lets only that ping reach
-          # the mux, which answers with a challenge-only 401 (no data, no
-          # upstream contact). Every other path — including all
-          # /v2/registry.redhat.io/** pulls — still requires the
-          # dispatcher bearer at this sidecar.
-          - --skip-auth-regex=^/v2/$
+          # Bearer challenge. Exact-match alternative lets only that ping
+          # reach the mux, which answers with a challenge-only 401 (no
+          # data, no upstream contact).
+          # The second alternative is the public signature metadata
+          # namespace, mirroring the legacy anonymous sigstore fetch:
+          # signature verification reads these before any bearer exists.
+          # Prefix-only match is safe because the mux handler enforces
+          # GET/HEAD, strict signature path grammar, and a fixed
+          # registry.redhat.io upstream. Image pulls
+          # /v2/registry.redhat.io/** stay bearer-authenticated above.
+          # Single flag: avoids oauth-proxy flag-parser ambiguity when
+          # --skip-auth-regex is repeated.
+          - --skip-auth-regex=^(/v2/$|/registry\.redhat\.io/containers/sigstore/registry\.redhat\.io/)
           resources:
             requests:
               cpu: 10m

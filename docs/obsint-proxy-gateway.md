@@ -56,8 +56,15 @@ Mirrors the reviewed shared-proxy template in `OpenShift-Fleet/rehor`
   with an unauthenticated `GET /v2/` and only sends its
   `--src-registry-token` bearer after receiving a `WWW-Authenticate:
   Bearer` challenge. The Rehor mux answers that exact path with a
-  challenge-only 401 — it returns no data and contacts no upstream. All
-  pull paths (`/v2/registry.redhat.io/**`) and every other route still
+  challenge-only 401 — it returns no data and contacts no upstream.
+- A second exception allows unauthenticated access to public signature
+  metadata under
+  `/registry.redhat.io/containers/sigstore/registry.redhat.io/`,
+  mirroring the legacy anonymous sigstore fetch (signature verification
+  reads these before any bearer exists). The regex matches that path
+  prefix only; the mux handler enforces GET/HEAD, strict signature path
+  grammar, and a fixed `registry.redhat.io` upstream. All image pull
+  paths (`/v2/registry.redhat.io/**`) and every other route still
   require the dispatcher bearer at the sidecar.
 
 ## Projected API token (important)

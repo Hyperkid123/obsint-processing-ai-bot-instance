@@ -31,29 +31,55 @@ the other instance migrations because of the proxy and secret dependencies.
    `env`), and the obsint preflights port (#670) are merged; deploy a dispatcher
    image containing them. Older dispatchers ignore top-level `env` and cannot
    run the declared preflights. The `dev-bot` submodule is pinned to merged Rehor
-   master `f23332ec` (#683), which carries the env-unit preflight handling,
-   native sandbox environment delivery, and Tier 2 `sandbox.env` secret
-   rendering.
+   master `b1d4f0e` (#697 tip), which carries the env-unit preflight handling,
+   native sandbox environment delivery, Tier 2 `sandbox.env` secret rendering,
+   and, added since the previous pin, rendering of `${{ secret(...) }}`
+   placeholders in preflight `with:` parameters (#694), coordinator forwarding
+   of workflow environment variables (#691), constrained per-profile egress
+   requests (#690), durable memory-server task documents (#693), and
+   runtime-agnostic GitLab transport guidance (#695). The range also adds the
+   Renovate preflights (#689), which this repository does not declare, plus
+   Fabric-only preflight fixes (#692, #697) and a deploy-side devbot-proxy
+   memory-limit bump (#696), none of which affect these profiles.
 2. **Separate proxy decision (hard gate).** The obsint bots currently run
    their own team proxy with a different credential set than the shared
    platform services (Glitchtip, registry auth, git-auth, GitLab TLS
    handling). Dispatcher sandboxes reach external systems through the
-   services gateway; obsint's credentials must either be added to that
-   gateway's secret set or served by a dedicated gateway before cutover.
-   Resolve and document this before any dispatcher enablement.
-3. **Secret wiring (hard gate, not in this PR).** Deployment-owned Slack
-   webhook configuration for all three bots (including the weekly-status
-   override channel) must be rendered into dispatcher configuration; Jenkins
-   instance endpoints likewise. The sandbox-side Glitchtip credential used by
-   the developer-bot skill requires a deployment-provisioned Tier 2 Kubernetes
-   Secret plus dispatcher RBAC; the pinned runtime resolves `sandbox.env`
-   secret references, but the Secret is deployment-owned and not provisioned
-   yet. No secret values, paths, or references belong in this repository.
+   services gateway. Team-proxy audit (2026-11-30): its model, git-auth,
+   Jira, GPG, and GitLab TLS credentials are identical to the shared
+   gateway's (same `devbot-secrets` keys and GCP project), so the real
+   differences are the GlitchTip org token (`ccx`) and the
+   registry.redhat.io account (the shared proxy's registry listener is
+   currently disabled — a wiring-only fix). Options: swap the shared
+   gateway's GlitchTip credential, wire registry credentials into the
+   shared proxy, or keep an isolated GlitchTip identity via a dedicated
+   team gateway — which additionally needs per-profile gateway selection
+   (reserved, secret-renderable `sandbox.env` `PROXY_URL`, in development
+   in Rehor) plus a services Route and the oauth-services contract on the
+   team proxy template. Resolve and document before any dispatcher
+   enablement.
+3. **Secret wiring (hard gate, not in this PR).** Agent-side Slack follows
+   the established Tier 2 pattern (`sandbox.env` `SLACK_WEBHOOK_URL` and the
+   weekly-status override as secret references, sends routed through the
+   memory server). The only dispatcher-side Slack consumers are the
+   preflights' no-session reports (jenkins-status skip-path compact reports,
+   the weekly-status Friday announcement), which need
+   `AGENT_DISPATCHER_SLACK_WEBHOOKS` wiring or degrade to the ported
+   no-webhook path. Jenkins instance endpoints are non-secret deployment
+   parameters (`AGENT_DISPATCHER_JENKINS_INSTANCES`). The sandbox-side
+   Glitchtip credential requires a deployment-provisioned Tier 2 Kubernetes
+   Secret plus dispatcher RBAC, but Tier 2 delivery alone cannot reach
+   `glitchtip.devshift.net` (a gateway-only destination) — the GlitchTip
+   path depends on the gateway decision in gate 2. The
+   preflight-parameter secret rendering (#694) also makes secret-backed
+   `with:` values a concrete option here (see gate 7) once the vault wiring
+   is decided. No secret values, paths, or references belong in this
+   repository.
 4. Dispatcher runtime wiring: a writable persistent preflight state directory
    (self-throttle and weekly-marker bookkeeping) and network egress from the
    dispatcher to the Jenkins hosts and the Slack webhook endpoint.
 5. Promote a runner image built from the pinned `dev-bot` submodule
-   (`f23332ec`) and verify the configured `latest` tag resolves to it. The
+   (`b1d4f0e`) and verify the configured `latest` tag resolves to it. The
    dispatcher checks out the config repository and its pinned submodule
    separately from the baked runner image; their contents must stay compatible.
 6. Schedule parity: each profile's `schedule:` declaration now mirrors its
@@ -67,13 +93,28 @@ the other instance migrations because of the proxy and secret dependencies.
    process the same instance simultaneously.
 7. The `jira-sprint` `email` candidate pass is unconfigured (the bot's Jira
    identity is a deployment secret); validate assigned-ticket behavior before
-   cutover.
-8. Validation cycles: no-work cycle; watchduty new-failure and
+   cutover. The pinned runtime's preflight-parameter secret rendering (#694)
+   makes a `${{ secret(...) }}` `email` with-param a concrete option here once
+   the gate 3 vault wiring is decided; until then the pass stays unconfigured.
+8. **obsint-cve-scan #107 parity (hard gate).** The Rehor TS port of the
+   groomer's `obsint-cve-scan` preflight predates upstream #107: the legacy
+   Python preflight in this repository now also surfaces `Security`/
+   `SecurityTracking`-labeled CVE candidates, but the registered TS preflight
+   does not, so enabling the dispatcher before the port lands would silently
+   drop security-label grooming. The Rehor-side port
+   (OpenShift-Fleet/rehor#698) must merge and be pinned here before
+   dispatcher enablement.
+9. Validation cycles: no-work cycle; watchduty new-failure and
    recovery/cleanup cycles including the compact Slack report; mintmaker
    triage and merged-PR cleanup; weekly-status Friday announce and Monday
-   AI fallback; groomer Wednesday scan; CVE fixVersion assignment; one
-   representative developer-bot integration cycle. Verify task identity,
-   memory bookkeeping, and cleanup.
+   AI fallback; groomer Wednesday scan plus a security-label cycle —
+   `Security`/`SecurityTracking` candidates surfaced, sharing the ten-ticket
+   per-cycle budget with the CVE scan, with 1500-character description
+   excerpts; CVE fixVersion assignment; developer-bot CVE retry cycles
+   covering #106 — assessment comments recognized on retry, a branch
+   supplied for no-change tasks, verified image repository paths, and
+   verified-unaffected tickets closed; one representative developer-bot
+   integration cycle. Verify task identity, memory bookkeeping, and cleanup.
 
 ## Rollback
 

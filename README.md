@@ -12,7 +12,7 @@ shows task progress and bot activity.
 
 All profiles use native OpenCode V2 through the coordinator execution engine.
 The `dev-bot` submodule pins the merged runtime at
-`f23332ec8e0030c5a2d1222b3f3f45e46b8a0b51` (OpenCode CLI/client 2.1.2).
+`b1d4f0e152da5f87ecbb28b006b7b7d7e9933107` (OpenCode CLI/client 2.1.2).
 This runtime uses a per-cycle USD cost budget (`claude.budgetUsd` in its
 `config.json`, default `5`) instead of the previous tool-call limit.
 

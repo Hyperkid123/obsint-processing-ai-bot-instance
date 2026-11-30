@@ -75,13 +75,15 @@ hardcodes that path. Do not use a custom mount path.
 This template alone does **not** activate the endpoint. It renders with the
 gateway disabled (`AGENT_HTTP_GATEWAY_ENABLED=false`,
 `SERVICE_GATEWAY_URL` empty) — the mux stays off and the sidecar returns 502.
+The `session_secret` key in `devbot-secrets` is a mandatory volume for the
+oauth sidecar, even while the gateway is disabled, so it must exist before
+the template is first deployed.
 
 To enable (separate app-interface change, not in this repo):
 
-1. Ensure `devbot-secrets` contains the `session_secret` key.
-2. Set `AGENT_HTTP_GATEWAY_ENABLED=true` and pin `SERVICE_GATEWAY_URL` on the
+1. Set `AGENT_HTTP_GATEWAY_ENABLED=true` and pin `SERVICE_GATEWAY_URL` on the
    proxy template parameters in the app-interface SaaS file.
-3. Grant the token-identity SA (`MODEL_PROXY_TOKEN_SERVICE_ACCOUNT`)
+2. Grant the token-identity SA (`MODEL_PROXY_TOKEN_SERVICE_ACCOUNT`)
    `create` on `serviceaccounts/token` for itself (Role/RoleBinding), mirroring
    the dispatcher's token-request role.
 

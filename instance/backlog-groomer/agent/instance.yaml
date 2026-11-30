@@ -16,8 +16,6 @@ env:
   BOT_CONFIG_PATH: instance/backlog-groomer
   BOT_INCLUDE_BACKLOG: 'true'
   BOT_EXECUTION_ENGINE: coordinator
-# Tier-2 config secret ref (gate 3): PROXY_URL selects the obs-int services
-# gateway (registry auth stays gateway-side, never a sandbox env).
 sandbox:
   env:
     PROXY_URL: "${{ secret('obsint-rehor-proxy-url', 'proxy-url') }}"

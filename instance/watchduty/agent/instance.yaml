@@ -16,28 +16,22 @@ env:
   BOT_LABEL: obsint-watchduty
   BOT_CONFIG_PATH: instance/watchduty
   BOT_EXECUTION_ENGINE: coordinator
-# Tier-2 config secret refs (gate 3): reports go to the existing
-# #ccx-dev-notifications webhook; the weekly status uses the CVE/status
-# webhook override. The message-composer reads
-# WEEKLY_STATUS_SLACK_WEBHOOK_URL with SLACK_WEBHOOK_URL as the fallback.
 sandbox:
   env:
-    SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor-slack-webhooks', 'spytihnev-slack-webhook') }}"
-    WEEKLY_STATUS_SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor-slack-webhooks', 'ctibor-cve-watchduty-slack-webhook') }}"
+    SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor-slack-webhooks', 'ccx-dev-notifications') }}"
+    WEEKLY_STATUS_SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor-slack-webhooks', 'ccx-processing-team') }}"
 # Declarative preflights (REHOR-231): the complete set for this instance,
 # executed by the dispatcher's TS engine (@rehor/preflights) instead of the
-# workflow's Python set. Jenkins endpoints and persistent state come from
-# dispatcher deployment wiring, not this file; Slack with-params are tier-2
-# secret refs (gate 3).
+# workflow's Python set.
 preflights:
   - id: obsint-jenkins-status
     with:
-      webhook: "${{ secret('obsint-rehor-slack-webhooks', 'spytihnev-slack-webhook') }}"
+      webhook: "${{ secret('obsint-rehor-slack-webhooks', 'ccx-dev-notifications') }}"
   - obsint-mintmaker-prs
   - id: obsint-weekly-status-update
     with:
-      webhook: "${{ secret('obsint-rehor-slack-webhooks', 'spytihnev-slack-webhook') }}"
-      weeklyStatusWebhook: "${{ secret('obsint-rehor-slack-webhooks', 'ctibor-cve-watchduty-slack-webhook') }}"
+      webhook: "${{ secret('obsint-rehor-slack-webhooks', 'ccx-dev-notifications') }}"
+      weeklyStatusWebhook: "${{ secret('obsint-rehor-slack-webhooks', 'ccx-processing-team') }}"
 # Legacy KEDA window of devbot-obsint-watchduty (app-interface obsint-deploy):
 # the dispatcher starts no sessions outside it; in-flight sessions drain.
 schedule:

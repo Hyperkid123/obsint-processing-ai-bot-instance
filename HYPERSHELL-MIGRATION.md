@@ -71,12 +71,8 @@ the other instance migrations because of the proxy and secret dependencies.
    `obsint-rehor-slack-webhooks` (from the vault `slack-webhooks`
    object). `dataFrom.extract` preserves the vault objects' property
    names, so the active secret references in the three instance
-   `instance.yaml` files use the known synced keys: `proxy-url` for the
-   proxy URL object, and the existing legacy app-interface Slack field
-   names `ctibor-cve-watchduty-slack-webhook` /
-   `spytihnev-slack-webhook` for the webhooks (developer-bot and the
-   weekly-status override use the CVE webhook; watchduty default reports
-   use the #ccx-dev-notifications webhook). The vault path itself stays
+   `instance.yaml` files use the confirmed keys: `proxy-url`,
+   `ccx-dev-notifications`, and `ccx-processing-team`. The vault path itself stays
    out of this repository. The references are live: while the
    ExternalSecrets are unsynced, rendering fails closed at deploy time,
    which is the desired state until !221012 merges — and safe, because
@@ -93,10 +89,11 @@ the other instance migrations because of the proxy and secret dependencies.
    and the watchduty preflights' Slack with-params
    (`obsint-jenkins-status` `webhook`, `obsint-weekly-status-update`
    `webhook`/`weeklyStatusWebhook`, #701) are declared as secret
-   references into `obsint-rehor-slack-webhooks`. Jenkins instance
-   endpoints are non-secret deployment parameters
-   (`AGENT_DISPATCHER_JENKINS_INSTANCES`). No secret values or paths
-   belong in this repository.
+    references into `obsint-rehor-slack-webhooks`. Jenkins endpoints
+    are non-secret profile `with:` parameters on
+    `obsint-jenkins-status` (Jenkins preflight follow-up); no dispatcher-
+    wide endpoint wiring is needed. No secret values or paths belong in
+    this repository.
 4. Dispatcher runtime wiring: a writable persistent preflight state directory
    (self-throttle and weekly-marker bookkeeping) and network egress from the
    dispatcher to the Jenkins hosts and the Slack webhook endpoint.

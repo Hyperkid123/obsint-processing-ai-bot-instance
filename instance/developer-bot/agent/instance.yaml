@@ -21,13 +21,10 @@ env:
   BOT_LABEL: obsint-processing-ai
   BOT_CONFIG_PATH: instance/developer-bot
   BOT_EXECUTION_ENGINE: coordinator
-# Tier-2 config secret refs (gate 3): PROXY_URL selects the obs-int services
-# gateway (GlitchTip/registry auth stays gateway-side, never a sandbox env),
-# SLACK_WEBHOOK_URL keeps the existing CVE destination.
 sandbox:
   env:
     PROXY_URL: "${{ secret('obsint-rehor-proxy-url', 'proxy-url') }}"
-    SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor-slack-webhooks', 'ctibor-cve-watchduty-slack-webhook') }}"
+    SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor-slack-webhooks', 'ccx-processing-team') }}"
 # Declarative preflights (REHOR-231): the shared jira-sprint default set plus
 # this instance's CVE review resumption, executed by the dispatcher's TS
 # engine (@rehor/preflights) instead of the workflow's Python set.

@@ -16,14 +16,26 @@ env:
   BOT_CONFIG_PATH: instance/backlog-groomer
   BOT_INCLUDE_BACKLOG: 'true'
   BOT_EXECUTION_ENGINE: coordinator
-# Placeholder for the gate 3 secret wiring (names provisional pending the
-# vault wiring decision; wiring lands with this pin or later, gated on the
-# tier-2 Kubernetes Secret existing — rendering fails closed while it is
-# missing): agent-side notification Slack webhook via the Tier 2 sandbox.env
-# pattern.
+# Placeholder for the gate 3 secret wiring, commented until the
+# ExternalSecrets sync and the actual key names are confirmed — a live
+# reference fails rendering (fail-closed) while a Secret or key is missing.
+# PROXY_URL selects the obs-int team services gateway through its new
+# authenticated Route (gate 2), since the CVE scan may need the isolated
+# registry.redhat.io account; that credential stays proxy-side in the
+# existing obsint-processing-registry-redhat Secret — auth is
+# proxy-injected, never a sandbox env var, and nothing registry-related is
+# copied to tier 2. The URL lands as the tier-2 Kubernetes Secret
+# obsint-rehor-proxy-url (app-interface, ESO dataFrom.extract from the
+# vault proxy-url object); the extract preserves the vault object's
+# property names, so the key must be the actual synced key name, taken from
+# the vault object — not guessed. SLACK_WEBHOOK_URL is the agent-side
+# notification webhook from the tier-2 Secret obsint-rehor-slack-webhooks
+# (ESO dataFrom.extract from the vault slack-webhooks object; the same
+# actual-key-name rule applies).
 #sandbox:
 #  env:
-#    SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor', 'slack-webhook-url') }}"
+#    PROXY_URL: "${{ secret('obsint-rehor-proxy-url', '<source-key-from-proxy-url-object>') }}"
+#    SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor-slack-webhooks', '<slack-webhook-key>') }}"
 # Declarative preflights (REHOR-231): the complete set for this instance,
 # executed by the dispatcher's TS engine (@rehor/preflights) instead of the
 # workflow's Python set.

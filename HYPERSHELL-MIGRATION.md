@@ -50,51 +50,51 @@ the other instance migrations because of the proxy and secret dependencies.
    and profile-declared egress granted directly behind
    `AGENT_DISPATCHER_PUBLIC_EGRESS_ENABLED`, removing the approval registry
    (#699).
-2. **Separate proxy decision (hard gate).** The obsint bots currently run
-   their own team proxy with a different credential set than the shared
-   platform services (Glitchtip, registry auth, git-auth, GitLab TLS
-   handling). Dispatcher sandboxes reach external systems through the
-   services gateway. Team-proxy audit (2026-11-30): its model, git-auth,
-   Jira, GPG, and GitLab TLS credentials are identical to the shared
-   gateway's (same `devbot-secrets` keys and GCP project), so the real
-   differences are the GlitchTip org token (`ccx`) and the
-   registry.redhat.io account (the shared proxy's registry listener is
-   currently disabled — a wiring-only fix). The sandbox path needs no
-   proxy-side changes in this repository: dispatcher sandboxes reach
-   external systems through the existing shared services gateway, whose
-   authenticated public Route is already live on stage
-   (`AGENT_DISPATCHER_SERVICE_GATEWAY_URL`), and the legacy
-   deployments — including the team proxy, which the sandboxes
-   supersede at cutover — stay untouched. The one open credential item
-   is the isolated GlitchTip identity: if the team confirms it, the
-   path is a platform-side dedicated gateway selected per profile via
-   the reserved, secret-renderable `sandbox.env` `PROXY_URL` (Rehor
-   #700, merged and carried by this pin; the dispatcher-side
-   `AGENT_DISPATCHER_PROFILE_GATEWAY_ENABLED` flag lands with the
-   dispatcher image bump), never a change to a legacy template.
-   Resolve and document before any dispatcher enablement.
-3. **Secret wiring (hard gate, not in this PR).** Agent-side Slack follows
-   the established Tier 2 pattern (`sandbox.env` `SLACK_WEBHOOK_URL` and the
-   weekly-status override as secret references, sends routed through the
-   memory server). The only dispatcher-side Slack consumers are the
-   preflights' no-session reports (jenkins-status skip-path compact reports,
-   the weekly-status Friday announcement), which need
+2. **Separate proxy decision (hard gate).** The existing obs-int team proxy
+   is reused as the sandbox services gateway — no second gateway Deployment
+   is introduced. Its new authenticated Route lands as PR #112 plus
+   app-interface !221016; dispatcher sandboxes select it per profile via
+   the reserved, secret-renderable `sandbox.env` `PROXY_URL` (Rehor #700,
+   carried by this pin; the dispatcher-side
+   `AGENT_DISPATCHER_PROFILE_GATEWAY_ENABLED` flag lands with the dispatcher
+   image bump), never a change to a legacy template. The proxy keeps its
+   existing credential set — the GlitchTip org token
+   (`obsint-processing-glitchtip`) and the registry.redhat.io account
+   (`obsint-processing-registry-redhat`) stay mounted proxy-side and are
+   never copied to Tier 2; auth is proxy-injected, never a sandbox env
+   var. The legacy bot deployments and KEDA scalers stay untouched until
+   cutover. The Route PRs must merge before any dispatcher enablement.
+3. **Secret wiring (hard gate, not in this PR).** App-interface (!221012)
+   materializes exactly two tier-2 Kubernetes Secrets via External Secrets
+   Operator `dataFrom.extract`: `obsint-rehor-proxy-url` (from the vault
+   `proxy-url` object) and `obsint-rehor-slack-webhooks` (from the vault
+   `slack-webhooks` object). `dataFrom.extract` preserves the vault
+   objects' property names, so secret references must use the actual
+   synced keys, taken from the vault objects — not guessed; the vault path
+   itself stays out of this repository. The existing gateway-side
+   credentials — GlitchTip (`obsint-processing-glitchtip`) and
+   registry.redhat.io (`obsint-processing-registry-redhat`) — stay
+   proxy-side and are NOT copied to tier 2 (gate 2); sandbox access to
+   those services flows through the selected gateway with proxy-injected
+   auth. Agent-side Slack follows the established Tier 2 pattern
+   (`sandbox.env` `SLACK_WEBHOOK_URL` and the weekly-status override as
+   secret references into `obsint-rehor-slack-webhooks`, sends routed
+   through the memory server). The only dispatcher-side Slack consumers
+   are the preflights' no-session reports (jenkins-status skip-path
+   compact reports, the weekly-status Friday announcement), which need
    `AGENT_DISPATCHER_SLACK_WEBHOOKS` wiring or degrade to the ported
    no-webhook path. Jenkins instance endpoints are non-secret deployment
-   parameters (`AGENT_DISPATCHER_JENKINS_INSTANCES`). The sandbox-side
-   Glitchtip credential requires a deployment-provisioned Tier 2 Kubernetes
-   Secret plus dispatcher RBAC, but Tier 2 delivery alone cannot reach
-   `glitchtip.devshift.net` (a gateway-only destination) — the GlitchTip
-   path depends on the gateway decision in gate 2. The
+   parameters (`AGENT_DISPATCHER_JENKINS_INSTANCES`). The
    preflight-parameter secret rendering (#694) also makes secret-backed
-   `with:` values a concrete option here (see gate 7) once the vault wiring
-   is decided. Placeholder comments in the three instance `instance.yaml`
-   files mark exactly where the secret rendering will land — the
-   `sandbox.env` Slack/GlitchTip/PROXY_URL blocks and the commented
-   with-param forms — with provisional names; they stay commented until the
-   tier-2 Kubernetes Secret exists, because a live reference fails rendering
-   (fail-closed) at deploy time while the Secret is missing. No secret
-   values, paths, or live references belong in this repository.
+   `with:` values a concrete option for the watchduty Slack with-params.
+   Placeholder comments in the three instance `instance.yaml` files mark
+   exactly where the secret rendering will land — the `sandbox.env`
+   PROXY_URL/Slack blocks and the commented with-param forms — targeting
+   the two Secret names above; they stay commented until the
+   ExternalSecrets sync and the actual key names are confirmed, because
+   a live reference fails rendering (fail-closed) at deploy time while
+   the Secret or key is missing. No secret values, paths, or live
+   references belong in this repository.
 4. Dispatcher runtime wiring: a writable persistent preflight state directory
    (self-throttle and weekly-marker bookkeeping) and network egress from the
    dispatcher to the Jenkins hosts and the Slack webhook endpoint.
@@ -113,11 +113,11 @@ the other instance migrations because of the proxy and secret dependencies.
    process the same instance simultaneously.
 7. The `jira-sprint` `email` candidate pass is unconfigured (the bot's Jira
    identity is a deployment secret); validate assigned-ticket behavior before
-   cutover. The pinned runtime's preflight-parameter secret rendering (#694)
-   makes a `${{ secret(...) }}` `email` with-param a concrete option here once
-   the gate 3 vault wiring is decided; a commented placeholder next to the
-   developer-bot `jira-sprint` entry marks the future form (provisional
-   name). Until then the pass stays unconfigured.
+   cutover. The shared tier-1 `devbot-secrets` `jira-email` remains the
+   default identity; this migration declares no per-instance email override
+   and introduces no new vault object for it — the vault and Jenkins updates
+   are being pushed separately. Until those land, the pass stays
+   unconfigured.
 8. **obsint-cve-scan #107 parity (hard gate).** The Rehor TS port of the
    groomer's `obsint-cve-scan` preflight predates upstream #107: the legacy
    Python preflight in this repository now also surfaces `Security`/

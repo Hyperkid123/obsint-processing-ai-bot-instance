@@ -16,40 +16,48 @@ env:
   BOT_LABEL: obsint-watchduty
   BOT_CONFIG_PATH: instance/watchduty
   BOT_EXECUTION_ENGINE: coordinator
-# Placeholder for the gate 3 secret wiring (names provisional pending the
-# vault wiring decision; wiring lands with this pin or later, gated on the
-# tier-2 Kubernetes Secret existing — rendering fails closed while it is
-# missing): agent-side Slack via the Tier 2 sandbox.env pattern. The
-# message-composer reads WEEKLY_STATUS_SLACK_WEBHOOK_URL with
-# SLACK_WEBHOOK_URL as the fallback.
+# Placeholder for the gate 3 secret wiring, commented until the
+# ExternalSecrets sync and the actual key names are confirmed — a live
+# reference fails rendering (fail-closed) while a Secret or key is missing.
+# Agent-side Slack via the Tier 2 sandbox.env pattern: both webhooks come
+# from the tier-2 Kubernetes Secret obsint-rehor-slack-webhooks
+# (app-interface, ESO dataFrom.extract from the vault slack-webhooks
+# object); the extract preserves the vault object's property names, so the
+# keys below must be the actual synced key names, taken from the vault
+# object — not guessed. The message-composer reads
+# WEEKLY_STATUS_SLACK_WEBHOOK_URL with SLACK_WEBHOOK_URL as the fallback.
 #sandbox:
 #  env:
-#    SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor', 'slack-webhook-url') }}"
-#    WEEKLY_STATUS_SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor', 'weekly-status-slack-webhook-url') }}"
+#    SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor-slack-webhooks', '<slack-webhook-key>') }}"
+#    WEEKLY_STATUS_SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor-slack-webhooks', '<weekly-status-slack-webhook-key>') }}"
 # Declarative preflights (REHOR-231): the complete set for this instance,
 # executed by the dispatcher's TS engine (@rehor/preflights) instead of the
 # workflow's Python set. Jenkins endpoints, Slack webhooks, and persistent
 # state come from dispatcher deployment wiring, not this file.
 preflights:
   - obsint-jenkins-status
-  # Placeholder for the gate 3 secret wiring (same provisional names and
-  # fail-closed rendering as the sandbox block above): the compact report's
-  # webhook as a secret-rendered with-param (#701). A declared webhook wins
-  # over the dispatcher AGENT_DISPATCHER_SLACK_WEBHOOKS wiring; without
-  # either, the ported no-webhook path degrades.
+  # Placeholder for the gate 3 secret wiring (same commented-until-synced
+  # rule and fail-closed rendering as the sandbox block above; the key must
+  # be an actual synced property name of obsint-rehor-slack-webhooks, taken
+  # from the vault slack-webhooks object — not guessed): the compact
+  # report's webhook as a secret-rendered with-param (#701). A declared
+  # webhook wins over the dispatcher AGENT_DISPATCHER_SLACK_WEBHOOKS wiring;
+  # without either, the ported no-webhook path degrades.
   # - id: obsint-jenkins-status
   #   with:
-  #     webhook: "${{ secret('obsint-rehor', 'slack-webhook-url') }}"
+  #     webhook: "${{ secret('obsint-rehor-slack-webhooks', '<jenkins-status-slack-webhook-key>') }}"
   - obsint-mintmaker-prs
   - obsint-weekly-status-update
-  # Placeholder for the gate 3 secret wiring (same provisional names and
-  # fail-closed rendering as the sandbox block above): the Friday
+  # Placeholder for the gate 3 secret wiring (same commented-until-synced
+  # rule and fail-closed rendering as the sandbox block above; the keys must
+  # be actual synced property names of obsint-rehor-slack-webhooks, taken
+  # from the vault slack-webhooks object — not guessed): the Friday
   # announcement's webhooks as secret-rendered with-params (#701) —
   # weeklyStatusWebhook overrides the weekly-status channel and webhook is
   # the default.
   #   with:
-  #     webhook: "${{ secret('obsint-rehor', 'slack-webhook-url') }}"
-  #     weeklyStatusWebhook: "${{ secret('obsint-rehor', 'weekly-status-slack-webhook-url') }}"
+  #     webhook: "${{ secret('obsint-rehor-slack-webhooks', '<slack-webhook-key>') }}"
+  #     weeklyStatusWebhook: "${{ secret('obsint-rehor-slack-webhooks', '<weekly-status-slack-webhook-key>') }}"
 # Legacy KEDA window of devbot-obsint-watchduty (app-interface obsint-deploy):
 # the dispatcher starts no sessions outside it; in-flight sessions drain.
 schedule:

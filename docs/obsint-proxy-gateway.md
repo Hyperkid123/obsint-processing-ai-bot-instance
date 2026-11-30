@@ -89,6 +89,13 @@ To enable (separate app-interface change, not in this repo):
 
 Sandbox traffic additionally requires the Rehor dispatcher/proxy image to
 include per-profile `PROXY_URL` support and the new mux policy paths —
-`/glitchtip/**` and `/registry.redhat.io/v2/**` (registry policy path, mux
-prefix `/registry.redhat.io`). Do not assume the current proxy image serves
-those routes yet.
+`/glitchtip/**` and the registry paths: an exact unauthenticated `GET /v2/`
+returning only the Bearer challenge, plus authenticated
+`/v2/registry.redhat.io/**` (a Skopeo mirror `location` of
+`<gateway-host>/registry.redhat.io` emits `/v2/registry.redhat.io/<repo>/...`).
+Signature verification additionally needs one narrow sigstore route,
+`/registry.redhat.io/containers/sigstore/registry.redhat.io/**` rewritten to
+upstream `https://registry.redhat.io/containers/sigstore/**`; see the
+[registry access reference](instance/developer-bot/agent/.opencode/skills/resolve-cve/reference/redhat-registry-proxy.md)
+for the client side and the exact lookaside path shape. Do not assume the
+current proxy image serves those routes yet.

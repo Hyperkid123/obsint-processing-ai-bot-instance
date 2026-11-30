@@ -190,6 +190,15 @@ Podman, Buildah, and Skopeo keep the original image references. No registry logi
 is needed in the bot. HTTP is used only to the internal proxy; upstream traffic
 uses verified HTTPS. `NO_PROXY` already includes the proxy Service.
 
+Dispatcher sandboxes (`REHOR_INPUT_SOURCE=sandbox`) cannot reach the internal
+Service; the same proxy serves them through the authenticated services
+gateway. The skill's sandbox mode mirrors `registry.redhat.io` to
+`<gateway-host>/registry.redhat.io` with the `BOT_MEMORY_TOKEN` placeholder
+bearer and the same signature policy. See the
+[registry access reference](instance/developer-bot/agent/.opencode/skills/resolve-cve/reference/redhat-registry-proxy.md)
+for the sandbox configuration and its signature-store gateway-route
+dependency.
+
 Syft scans use Skopeo to download an OCI image through the proxy, then inspect
 that local image. Follow the [registry access reference](instance/developer-bot/agent/.opencode/skills/resolve-cve/reference/redhat-registry-proxy.md)
 for digest-pinned scans and nested RPM lockfile helpers. Remote Podman needs the

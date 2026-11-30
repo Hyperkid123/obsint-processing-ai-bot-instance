@@ -34,6 +34,25 @@ parameters:
   value: "false"
 - name: GITLAB_TLS_SKIP_VERIFY
   value: "false"
+- name: AGENT_HTTP_GATEWAY_ENABLED
+  description: >
+    Enables the services HTTP gateway (oauth-services sidecar :8453 ->
+    loopback mux :8454) on the existing proxy Deployment. Default false;
+    the sidecar returns 502 while the mux is off.
+  value: "false"
+- name: SERVICE_GATEWAY_URL
+  description: >
+    Public hostname of the services gateway Route; empty means
+    router-assigned. app-interface should pin a stable host when enabling.
+  value: ""
+- name: MODEL_PROXY_TOKEN_SERVICE_ACCOUNT
+  description: >
+    service-account identity of the dispatcher-minted credential (the SA
+    the dispatcher mints tokens for, not the dispatcher's own runtime SA).
+    The gateway oauth-proxy SAR admits exactly the identities that can
+    mint tokens for this SA. Mirrors the shared-proxy contract in
+    OpenShift-Fleet/rehor deploy/template.yaml.
+  value: devbot-memory-server
 objects:
 
 # Copied from OpenShift-Fleet/rehor deploy/template.yaml at
@@ -43,6 +62,48 @@ objects:
 # Other credentials use PROXY_SECRET_NAME.
 # GLITCHTIP_SECRET_NAME must contain glitchtip-url and glitchtip-token.
 # Provision the Secret and verify the proxy before switching bot targets.
+#
+# Sandbox services gateway (additive, INERT until app-interface opts in):
+# adds an authenticated sandbox-facing Route (${PROXY_NAME}-services) backed
+# by an oauth-services sidecar (:8453 -> loopback mux :8454) on the EXISTING
+# proxy Deployment — no second Deployment, no new proxy image, no changes to
+# the legacy bot Service, bot NetworkPolicy rules, monitoring, params, or
+# images. This template alone does NOT activate the endpoint: it stays
+# disabled (AGENT_HTTP_GATEWAY_ENABLED=false, SERVICE_GATEWAY_URL empty)
+# until a separate app-interface change sets AGENT_HTTP_GATEWAY_ENABLED=true
+# and pins SERVICE_GATEWAY_URL. While disabled the mux never listens, so the
+# sidecar returns 502 to any request that reaches it. Auth contract mirrors
+# the reviewed shared-proxy template in OpenShift-Fleet/rehor (TokenReview +
+# token-mint SAR on MODEL_PROXY_TOKEN_SERVICE_ACCOUNT). The mux is expected
+# to serve /glitchtip/** and /registry.redhat.io/v2/** (registry policy path,
+# mux prefix /registry.redhat.io) once the Rehor proxy image with those
+# routes lands; do not assume the current image serves them yet.
+
+# --- Proxy ServiceAccount (OAuth client for the gateway oauth-proxy sidecar) ---
+# Bearer-only: the services gateway is machine-to-machine (sandboxed agents
+# send a dispatcher-minted service-account token), so no oauth-redirecturi
+# annotation is needed; the browser flow is never used.
+- kind: ServiceAccount
+  apiVersion: v1
+  metadata:
+    name: ${PROXY_NAME}
+    labels:
+      app.kubernetes.io/name: ${PROXY_NAME}
+      app.kubernetes.io/part-of: obsint-processing-ai
+
+# --- Gateway oauth-proxy API delegation (TokenReview for bearers) ---
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRoleBinding
+  metadata:
+    name: ${PROXY_NAME}-auth-delegator
+  subjects:
+  - kind: ServiceAccount
+    name: ${PROXY_NAME}
+    namespace: ${NAMESPACE}
+  roleRef:
+    kind: ClusterRole
+    name: system:auth-delegator
+    apiGroup: rbac.authorization.k8s.io
 
 # --- Proxy Deployment (Squid + Executor server — holds all CLI secrets) ---
 - apiVersion: apps/v1
@@ -68,8 +129,93 @@ objects:
           app.kubernetes.io/name: ${PROXY_NAME}
           app.kubernetes.io/part-of: obsint-processing-ai
       spec:
+        serviceAccountName: ${PROXY_NAME}
         automountServiceAccountToken: false
+        # The pod must run as the dedicated ${PROXY_NAME} ServiceAccount:
+        # the projected token mounted in the oauth-services sidecar is
+        # minted for the pod's SA, and only ${PROXY_NAME} holds the
+        # system:auth-delegator binding the sidecar needs to post
+        # TokenReview/SubjectAccessReview. Running as namespace default
+        # would give the sidecar a token with no auth-delegator rights.
+        # Pod-level automount stays false: the secrets-holding proxy
+        # container must not receive an API token (core/v1 containers have
+        # no automountServiceAccountToken of their own; the proxy container
+        # has zero volumeMounts). The oauth-services sidecar gets a
+        # projected token instead (see below).
+        volumes:
+        # Cookie-signing secret shared with the memory-server oauth-proxy;
+        # mounted only in the oauth-services sidecar.
+        - name: oauth-proxy-cookie-secret
+          secret:
+            secretName: ${PROXY_SECRET_NAME}
+            items:
+            - key: session_secret
+              path: session_secret
+        # Projected API token for the oauth-services sidecar ONLY. The
+        # pinned oauth-proxy image uses client-go rest.InClusterConfig(),
+        # which hardcodes /var/run/secrets/kubernetes.io/serviceaccount for
+        # the token and CA — so the volume must be mounted at exactly that
+        # path, and only in the sidecar.
+        - name: oauth-services-api-token
+          projected:
+            defaultMode: 0644
+            sources:
+            - serviceAccountToken:
+                path: token
+                expirationSeconds: 3600
+            - configMap:
+                name: kube-root-ca.crt
+                items:
+                - key: ca.crt
+                  path: ca.crt
+            - downwardAPI:
+                items:
+                - path: namespace
+                  fieldRef:
+                    fieldPath: metadata.namespace
         containers:
+        # Services gateway auth sidecar (contract mirrors the reviewed
+        # shared-proxy template in OpenShift-Fleet/rehor): TokenReview +
+        # token-mint SAR in front of the loopback mux :8454. Returns 502
+        # while AGENT_HTTP_GATEWAY_ENABLED is false (mux not listening).
+        - name: oauth-services
+          image: registry.redhat.io/openshift4/ose-oauth-proxy-rhel9:v4.18.0-202506230505.p0.gcbd44ad.assembly.stream.el9
+          ports:
+          - containerPort: 8453
+            name: gateway-auth
+            protocol: TCP
+          args:
+          - -provider=openshift
+          - -https-address=
+          - -http-address=:8453
+          - -upstream=http://127.0.0.1:8454
+          - -openshift-ca=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          # Tighter than the memory dashboard's projects/list SAR: the
+          # gateway is machine-only, so only identities that can create
+          # serviceaccounts/token for the token-identity SA pass — exactly
+          # the credential the dispatcher delivers to sandboxed agents.
+          # --openshift-delegate-urls is what enables delegated bearer-token
+          # authentication (TokenReview + per-path authorization); without it
+          # oauth-proxy only authorizes the browser OAuth flow.
+          - '--openshift-sar={"resource": "serviceaccounts", "subresource": "token", "verb": "create", "resourceName": "${MODEL_PROXY_TOKEN_SERVICE_ACCOUNT}", "namespace": "${NAMESPACE}"}'
+          - '--openshift-delegate-urls={"/": {"resource": "serviceaccounts", "subresource": "token", "verb": "create", "name": "${MODEL_PROXY_TOKEN_SERVICE_ACCOUNT}", "namespace": "${NAMESPACE}"}}'
+          - --cookie-secret-file=/etc/secrets/session_secret
+          - --cookie-samesite=none
+          - --client-id=system:serviceaccount:${NAMESPACE}:${PROXY_NAME}
+          - --client-secret-file=/var/run/secrets/kubernetes.io/serviceaccount/token
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+          - name: oauth-proxy-cookie-secret
+            mountPath: /etc/secrets
+            readOnly: true
+          - name: oauth-services-api-token
+            mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+            readOnly: true
         - name: proxy
           image: ${PROXY_IMAGE}:${PROXY_IMAGE_TAG}
           securityContext:
@@ -172,6 +318,14 @@ objects:
             value: ${OPENAI_ALLOWED_MODELS}
           - name: JIRA_URL
             value: https://redhat.atlassian.net
+          # Mux pathname destinations on the services gateway: /github and
+          # /gitlab reuse GH_TOKEN/GITLAB_TOKEN from PROXY_SECRET_NAME;
+          # these upstream URLs have no in-code defaults, so the routes
+          # stay fail-closed (503) without them.
+          - name: GITHUB_API_URL
+            value: https://api.github.com
+          - name: GITLAB_API_URL
+            value: https://gitlab.cee.redhat.com
           - name: JIRA_USERNAME
             valueFrom:
               secretKeyRef:
@@ -202,6 +356,13 @@ objects:
                 name: ${PROXY_SECRET_NAME}
                 key: gitlab-ca-cert-b64
                 optional: true
+          # --- Agent services HTTP gateway ---
+          # Gates only the loopback mux :8454; Squid, executor :9090, and
+          # all other listeners always run. Auth lives in the
+          # oauth-services sidecar. Default false until app-interface
+          # opts in.
+          - name: AGENT_HTTP_GATEWAY_ENABLED
+            value: ${AGENT_HTTP_GATEWAY_ENABLED}
           # HTTP /metrics avoids Squid logging TCP kubelet probes as
           # DENIED error:transaction-end-before-headers (TCP:3128).
           livenessProbe:
@@ -278,7 +439,54 @@ objects:
       protocol: TCP
       name: metrics
 
-# --- NetworkPolicy: Proxy accepts ingress from bot pods ---
+# --- Agent Gateways Service ---
+# Exposes only the oauth-services auth port; TLS terminates at the router.
+# Separate from the legacy bot-facing ${PROXY_NAME} Service, which stays
+# unchanged.
+- apiVersion: v1
+  kind: Service
+  metadata:
+    name: ${PROXY_NAME}-gateways
+    labels:
+      app.kubernetes.io/name: ${PROXY_NAME}
+      app.kubernetes.io/part-of: obsint-processing-ai
+  spec:
+    type: ClusterIP
+    selector:
+      app.kubernetes.io/name: ${PROXY_NAME}
+    ports:
+    - port: 8453
+      targetPort: gateway-auth
+      protocol: TCP
+      name: gateway-auth
+
+# --- Services Gateway Route ---
+# Public authenticated entry point for cross-cluster sandboxed agents
+# (in-namespace service DNS is unreachable from other clusters). Plain
+# HTTP redirects to HTTPS; the oauth-services sidecar is the
+# authentication boundary. Empty SERVICE_GATEWAY_URL means the router
+# assigns a host; app-interface should pin a stable one when enabling.
+- apiVersion: route.openshift.io/v1
+  kind: Route
+  metadata:
+    name: ${PROXY_NAME}-services
+    labels:
+      app.kubernetes.io/name: ${PROXY_NAME}
+      app.kubernetes.io/part-of: obsint-processing-ai
+  spec:
+    host: ${SERVICE_GATEWAY_URL}
+    to:
+      kind: Service
+      name: ${PROXY_NAME}-gateways
+    port:
+      targetPort: gateway-auth
+    tls:
+      termination: edge
+      insecureEdgeTerminationPolicy: Redirect
+
+# --- NetworkPolicy: Proxy accepts ingress from bot pods, router (gateway), and monitoring ---
+# Legacy bot rule and monitoring rule stay exactly as before; the only
+# addition is router ingress on the gateway auth port 8453.
 - apiVersion: networking.k8s.io/v1
   kind: NetworkPolicy
   metadata:
@@ -315,6 +523,14 @@ objects:
       - port: 8450
         protocol: TCP
       - port: 8451
+        protocol: TCP
+    # Router -> services gateway auth port.
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            network.openshift.io/policy-group: ingress
+      ports:
+      - port: 8453
         protocol: TCP
     - from:
       - namespaceSelector:

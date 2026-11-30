@@ -7,6 +7,12 @@ to use that endpoint.
 Other registries, including Quay, Docker Hub, and `registry.access.redhat.com`,
 keep their existing routes and workflows.
 
+Two access modes exist, selected by the environment: the legacy in-cluster
+bot reaches the proxy's internal `:8451` Service directly, while a dispatcher
+sandbox (`REHOR_INPUT_SOURCE=sandbox`) reaches the same proxy-side registry
+credentials through the team's authenticated services gateway. Configure only
+the mode that matches the environment.
+
 Do not run `podman login`, request/read Vault credentials, or write real registry
 credentials into the bot's auth files. The bot needs no registry username or
 token. With remote Podman, the same mapping must exist on the Podman service
@@ -14,6 +20,8 @@ host. If the mapping, proxy, or registry access is unavailable, report the
 blocker. Do not bypass the proxy or interpret a failed scan as NOT AFFECTED.
 
 ## Configure access when needed
+
+### Legacy in-cluster bot (`EXECUTOR_ADDR`)
 
 Before a Red Hat image pull, derive the team proxy hostname from the existing
 `EXECUTOR_ADDR` (`<Service>:9090`). Podman and Buildah read their user
@@ -79,6 +87,145 @@ though the image is signed. Do not drop `--remove-signatures` or otherwise
 bypass the signature policy. Remove the task-local configuration directory when
 routing is no longer needed.
 
+### Dispatcher sandbox (`REHOR_INPUT_SOURCE=sandbox`)
+
+In a dispatcher sandbox the internal `:8451` Service is unreachable: sandbox
+egress is gateway-only and `registry.redhat.io` is a gateway-only destination.
+Registry access reuses the same obs-int proxy through its authenticated
+services gateway Route; the registry Service Account credentials stay
+proxy-side and no new client, credential, or egress binary (including `curl`)
+is introduced. The bearer sent to the gateway is the existing opaque
+OpenShell placeholder — the supervisor replaces it with the already-minted
+token in transit, so no real token ever appears in a command, file, or
+environment dump.
+
+Derive the gateway origin and build a task-local configuration the same way —
+Skopeo still reads only the explicit `--registries-conf` and `--registries.d`
+flags:
+
+```bash
+set -euo pipefail
+scratch=<task scratch directory, e.g. /tmp/opencode/CCXDEV-12345>
+# PROXY_URL selects the gateway for this profile and must be a bare https
+# origin. The deployment-global fallback is the EXECUTOR_HTTP_URL origin
+# (that URL's path is exactly /executor/execute and is dropped here).
+if [ -n "${PROXY_URL:-}" ]; then
+  case "$PROXY_URL" in
+    https://*) ;;
+    *) printf 'gateway origin must use https: %s\n' "$PROXY_URL" >&2; exit 1 ;;
+  esac
+  gateway_host=${PROXY_URL#https://}
+  case "$gateway_host" in
+    ""|*/*|*@*|*'?'*|*'#'*) printf 'PROXY_URL must be a bare https origin\n' >&2; exit 1 ;;
+  esac
+else
+  executor_url=${EXECUTOR_HTTP_URL:?PROXY_URL or EXECUTOR_HTTP_URL is required}
+  case "$executor_url" in
+    https://*/executor/execute) ;;
+    *) printf 'EXECUTOR_HTTP_URL must be an https URL ending in /executor/execute\n' >&2; exit 1 ;;
+  esac
+  gateway_host=${executor_url#https://}
+  gateway_host=${gateway_host%/executor/execute}
+  case "$gateway_host" in
+    ""|*/*|*@*|*'?'*|*'#'*) printf 'invalid gateway origin in EXECUTOR_HTTP_URL\n' >&2; exit 1 ;;
+  esac
+fi
+
+mkdir -p "$scratch/registries.conf.d" "$scratch/registries.d"
+# Keep the existing signature policy and all other registries'
+# signature-store settings.
+cp /etc/containers/registries.d/*.yaml "$scratch/registries.d/" 2>/dev/null || true
+
+# The mirror location is scheme-less (containers/image requires this
+# syntax). The /registry.redhat.io path prefix is the route the gateway
+# grants: pulls request /v2/registry.redhat.io/<repo>/manifests|blobs/...
+# HTTPS is verified against the router's normal certificate — no insecure
+# flag.
+cat > "$scratch/registries.conf.d/90-rehor-redhat.conf" <<EOF
+[[registry]]
+prefix = "registry.redhat.io"
+location = "${gateway_host}/registry.redhat.io"
+EOF
+
+# Signature discovery follows the remapped (physical) repository name, so the
+# mirror mapping needs its own sigstore entry; see the signature-route
+# subsection below before relying on it.
+cat > "$scratch/registries.d/team-redhat-gateway.yaml" <<EOF
+docker:
+  "${gateway_host}/registry.redhat.io":
+    sigstore: https://${gateway_host}/registry.redhat.io/containers/sigstore
+EOF
+
+# The bearer is the opaque OpenShell placeholder; the supervisor swaps it for
+# the already-minted token in transit. A real token is never placed here.
+case "${BOT_MEMORY_TOKEN:-}" in
+  openshell:resolve:env:BOT_MEMORY_TOKEN) ;;
+  *) printf 'BOT_MEMORY_TOKEN placeholder is missing or unexpected\n' >&2; exit 1 ;;
+esac
+```
+
+The gateway's root ping `GET /v2/` is unauthenticated by design and returns
+only the `401` Bearer challenge; Skopeo answers the challenge with the preset
+token and sends the bearer on the pull paths. The Red Hat token endpoint is
+never contacted from the sandbox. Keep the supervisor's `HTTP(S)_PROXY`
+mediation on the hop to the gateway (do not add the gateway host to
+`NO_PROXY`): that mediation is what replaces the `BOT_MEMORY_TOKEN`
+placeholder with the real short-lived token, exactly as for git.
+
+Every Skopeo invocation in sandbox mode carries the placeholder bearer —
+`--registry-token "$BOT_MEMORY_TOKEN"` on `inspect`,
+`--src-registry-token "$BOT_MEMORY_TOKEN"` on `copy`:
+
+```bash
+skopeo --registries-conf "$scratch/registries.conf.d/90-rehor-redhat.conf" \
+  --registries.d "$scratch/registries.d" inspect --no-tags \
+  --registry-token "$BOT_MEMORY_TOKEN" \
+  --override-os linux --override-arch amd64 \
+  docker://registry.redhat.io/<namespace>/<repo>:<tag>
+```
+
+The digest-pinned scan in the next section runs unchanged with `$conf` and
+`$sigdir` pointing at this task-local directory, adding `--registry-token
+"$BOT_MEMORY_TOKEN"` to the digest `inspect` and `--src-registry-token
+"$BOT_MEMORY_TOKEN"` to the `copy`. The nested UBI helper mounts the same
+`$scratch/registries.conf.d` and `$scratch/registries.d` directories; keep
+forwarding the ambient `HTTP(S)_PROXY`/`NO_PROXY` into that container so the
+placeholder mediation keeps working there too.
+
+#### Sandbox signature verification needs a gateway sigstore route
+
+Signature verification stays enabled in sandbox mode: keep the
+`--registries.d` mapping, keep the source signature policy, and do not drop
+`--remove-signatures` from the copy. Signature fetches are plain HTTPS `GET`s
+to the configured sigstore URL at
+`<sigstore>/<repo>@<algorithm>=<digest>/signature-N`, where `<repo>` is the
+remapped repository name — with this mirror that is
+`registry.redhat.io/<namespace>/<repo>`, so the full request is
+`https://<gateway-host>/registry.redhat.io/containers/sigstore/registry.redhat.io/<namespace>/<repo>@sha256=<digest>/signature-1`.
+
+`registry.redhat.io` is gateway-only in the sandbox egress policy and Skopeo
+is not a direct-egress binary, so the signature store must also be served
+through the gateway. The approved gateway path set for the registry — the
+exact unauthenticated `GET /v2/` ping plus authenticated
+`/v2/registry.redhat.io/**` — does not cover it, and the existing registry
+backend only allows `/v2/<repo>/manifests|blobs|tags/list`, so a sigstore
+request fails closed today. Serving signatures therefore needs one
+additional, narrow gateway route, to be coordinated with the Rehor gateway
+workstream (it is a policy addition on their side):
+
+`/registry.redhat.io/containers/sigstore/registry.redhat.io/**`, rewritten to
+upstream `https://registry.redhat.io/containers/sigstore/**` — GET/HEAD only,
+no credentials upstream (the Red Hat signature store is a public static
+store).
+
+Until that route is granted and deployed, every sandbox `skopeo copy` fails
+with `A signature was required, but no signature exists` even though the
+image is signed. That is a hard blocker for sandbox Red Hat image scans:
+report it as the blocker instead of working around it. Do not disable
+signature verification, point the sandbox sigstore directly at
+`registry.redhat.io`, or widen the gateway paths beyond the single route
+above.
+
 ## Inspect and scan a published image
 
 Syft's direct registry source does not use the containers/image mapping.
@@ -105,7 +252,10 @@ printf 'Image: %s\nSource digest: %s\nPlatform: linux/amd64\nSBOM: %s\n' \
 ```
 
 Use `--no-tags` for inspections: Skopeo's separate repository-tag listing can
-bypass registry remapping. This workflow needs only the selected image.
+bypass registry remapping. This workflow needs only the selected image. In
+dispatcher sandbox mode, run the same commands with the sandbox section's
+task-local `$conf`/`$sigdir` and the `BOT_MEMORY_TOKEN` bearer flags on each
+Skopeo invocation.
 
 Record the original tag, resolved source digest, platform, and package evidence.
 The copy is pinned to that digest so a moving tag cannot change the scan input.
@@ -161,6 +311,9 @@ registry mapping into that environment. Add this mount to its container command:
 Also forward the existing `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and lowercase
 equivalents using `-e NAME`. The nested container must resolve and reach the
 team proxy Service; use the pod's network (`--network=host`) where supported.
+In dispatcher sandbox mode the same mounts forward the sandbox task-local
+configuration and the forwarded proxy variables keep the supervisor's
+placeholder mediation working inside the container.
 Verify `skopeo inspect --no-tags` for the base image inside that container before running
 the helper; inside the nested container the mounted `/etc/containers` files are
 read without flags, but pass `--registries-conf`/`--registries.d` when invoking
@@ -171,4 +324,5 @@ References: [Rehor proxy guide](https://github.com/OpenShift-Fleet/rehor/blob/ma
 [containers/image registry configuration](https://github.com/containers/image/blob/main/docs/containers-registries.conf.5.md),
 [registry drop-ins](https://github.com/containers/image/blob/main/docs/containers-registries.conf.d.5.md),
 [signature-store configuration](https://github.com/containers/image/blob/main/docs/containers-registries.d.5.md),
+[lookaside signature protocols](https://github.com/containers/image/blob/main/docs/signature-protocols.md),
 [Syft scan targets](https://oss.anchore.com/docs/guides/sbom/scan-targets/).

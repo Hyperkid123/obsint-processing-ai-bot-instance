@@ -26,8 +26,13 @@ the codebase, implement a fix, and open a PR.
 `curl`, `wget`, or HTTP one-liners.** Use the committed Python helper
 that reaches GlitchTip through the selected executor's reverse proxy on port
 8448. It derives the host from `EXECUTOR_ADDR`; `GLITCHTIP_API_URL` can override
-this for local use. See `/glitchtip` for configuration and fallback details.
-The proxy injects the authentication token — you never handle credentials.
+this for local use. In dispatcher sandbox runs with `PROXY_URL` set, the
+helper instead uses the selected public gateway route
+`<PROXY_URL>/glitchtip` and attaches the dispatcher-issued opaque
+`BOT_MEMORY_TOKEN` placeholder bearer for the gateway's oauth sidecar (the
+gateway injects the real upstream GlitchTip token; `PROXY_URL` takes priority
+over `GLITCHTIP_API_URL` in sandbox mode). See `/glitchtip` for configuration
+and fallback details. Either way, you never handle real credentials.
 
 The proxy forwards to the upstream GlitchTip instance
 (`https://glitchtip.devshift.net`).

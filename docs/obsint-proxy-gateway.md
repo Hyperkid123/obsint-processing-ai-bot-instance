@@ -11,8 +11,6 @@ secret references. `deploy/template.yaml` (bot deployment) is untouched.
 
 | Object | Purpose |
 | --- | --- |
-| `ServiceAccount ${PROXY_NAME}` | OAuth client identity for the gateway sidecar (bearer-only, no redirect URI) |
-| `ClusterRoleBinding ${PROXY_NAME}-auth-delegator` | Lets the sidecar post TokenReview / SubjectAccessReview |
 | `oauth-services` sidecar (`:8453`) | oauth-proxy in front of the loopback mux `127.0.0.1:8454` |
 | `Service ${PROXY_NAME}-gateways` | ClusterIP exposing only `:8453` |
 | `Route ${PROXY_NAME}-services` | Edge TLS (Redirect), host `${SERVICE_GATEWAY_URL}` |
@@ -24,14 +22,11 @@ duplicated.
 
 ## Pod service-account identity (important)
 
-The Deployment pod spec sets `serviceAccountName: ${PROXY_NAME}` (as the
-shared proxy template does for `devbot-proxy`). This is required, not
-cosmetic: the projected token mounted in the sidecar is minted for the
-**pod's** service account, and only `${PROXY_NAME}` is bound to
-`system:auth-delegator` via the `${PROXY_NAME}-auth-delegator`
-ClusterRoleBinding. Without it the pod runs as namespace `default`, whose
-token cannot post TokenReview or SubjectAccessReview — every request would
-fail authentication at the API server. The SA holds no other permissions.
+The Deployment pod spec uses the existing `devbot-proxy` ServiceAccount,
+which is managed by the shared proxy deployment and bound to
+`system:auth-delegator`. The sidecar's projected token is minted for that
+pod ServiceAccount. This template does not create or manage the shared
+ServiceAccount or its binding.
 
 This changes the identity of the proxy container too, but it is harmless:
 `automountServiceAccountToken` stays `false`, the proxy container has zero

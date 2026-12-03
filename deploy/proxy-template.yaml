@@ -79,32 +79,6 @@ objects:
 # mux prefix /registry.redhat.io) once the Rehor proxy image with those
 # routes lands; do not assume the current image serves them yet.
 
-# --- Proxy ServiceAccount (OAuth client for the gateway oauth-proxy sidecar) ---
-# Bearer-only: the services gateway is machine-to-machine (sandboxed agents
-# send a dispatcher-minted service-account token), so no oauth-redirecturi
-# annotation is needed; the browser flow is never used.
-- kind: ServiceAccount
-  apiVersion: v1
-  metadata:
-    name: ${PROXY_NAME}
-    labels:
-      app.kubernetes.io/name: ${PROXY_NAME}
-      app.kubernetes.io/part-of: obsint-processing-ai
-
-# --- Gateway oauth-proxy API delegation (TokenReview for bearers) ---
-- apiVersion: rbac.authorization.k8s.io/v1
-  kind: ClusterRoleBinding
-  metadata:
-    name: ${PROXY_NAME}-auth-delegator
-  subjects:
-  - kind: ServiceAccount
-    name: ${PROXY_NAME}
-    namespace: ${NAMESPACE}
-  roleRef:
-    kind: ClusterRole
-    name: system:auth-delegator
-    apiGroup: rbac.authorization.k8s.io
-
 # --- Proxy Deployment (Squid + Executor server — holds all CLI secrets) ---
 - apiVersion: apps/v1
   kind: Deployment
@@ -129,14 +103,10 @@ objects:
           app.kubernetes.io/name: ${PROXY_NAME}
           app.kubernetes.io/part-of: obsint-processing-ai
       spec:
-        serviceAccountName: ${PROXY_NAME}
+        serviceAccountName: devbot-proxy
         automountServiceAccountToken: false
-        # The pod must run as the dedicated ${PROXY_NAME} ServiceAccount:
-        # the projected token mounted in the oauth-services sidecar is
-        # minted for the pod's SA, and only ${PROXY_NAME} holds the
-        # system:auth-delegator binding the sidecar needs to post
-        # TokenReview/SubjectAccessReview. Running as namespace default
-        # would give the sidecar a token with no auth-delegator rights.
+        # Reuse the shared proxy's ServiceAccount and auth-delegator binding.
+        # The projected token is minted for the pod's ServiceAccount.
         # Pod-level automount stays false: the secrets-holding proxy
         # container must not receive an API token (core/v1 containers have
         # no automountServiceAccountToken of their own; the proxy container
@@ -201,7 +171,7 @@ objects:
           - '--openshift-delegate-urls={"/": {"resource": "serviceaccounts", "subresource": "token", "verb": "create", "name": "${MODEL_PROXY_TOKEN_SERVICE_ACCOUNT}", "namespace": "${NAMESPACE}"}}'
           - --cookie-secret-file=/etc/secrets/session_secret
           - --cookie-samesite=none
-          - --client-id=system:serviceaccount:${NAMESPACE}:${PROXY_NAME}
+          - --client-id=system:serviceaccount:${NAMESPACE}:devbot-proxy
           - --client-secret-file=/var/run/secrets/kubernetes.io/serviceaccount/token
           resources:
             requests:

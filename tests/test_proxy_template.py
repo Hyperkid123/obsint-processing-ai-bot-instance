@@ -70,15 +70,7 @@ def test_gateway_objects_are_additive_on_existing_deployment() -> None:
     assert len(deployments) == 1
     assert deployments[0]["metadata"]["name"] == "devbot-obsint-processing-proxy"
 
-    assert ("ServiceAccount", "devbot-obsint-processing-proxy") in kinds
-    binding = next(o for o in objects if o["kind"] == "ClusterRoleBinding")
-    assert binding["metadata"]["name"] == "devbot-obsint-processing-proxy-auth-delegator"
-    assert binding["roleRef"]["name"] == "system:auth-delegator"
-    assert binding["subjects"] == [{
-        "kind": "ServiceAccount",
-        "name": "devbot-obsint-processing-proxy",
-        "namespace": "test-ns",
-    }]
+    assert not any(kind in {"ServiceAccount", "ClusterRoleBinding"} for kind, _ in kinds)
 
     gateway_service = next(
         o for o in objects
@@ -99,15 +91,8 @@ def test_projected_token_mounted_only_in_oauth_sidecar() -> None:
     # Pod-level automount stays false: the secrets-holding proxy container
     # must never receive an API token.
     assert pod["automountServiceAccountToken"] is False
-    # The pod runs as the dedicated proxy SA: the projected token is
-    # minted for the pod's SA, and only that SA has the auth-delegator
-    # binding needed for TokenReview/SubjectAccessReview.
-    assert pod["serviceAccountName"] == "devbot-obsint-processing-proxy"
-    binding = next(o for o in objects if o["kind"] == "ClusterRoleBinding")
-    subject = binding["subjects"][0]
-    assert subject["kind"] == "ServiceAccount"
-    assert subject["name"] == pod["serviceAccountName"]
-    assert subject["namespace"] == "test-ns"
+    # Reuse the shared proxy identity; its binding is managed separately.
+    assert pod["serviceAccountName"] == "devbot-proxy"
 
     volumes = {v["name"]: v for v in pod["volumes"]}
     projected = volumes["oauth-services-api-token"]["projected"]
@@ -154,7 +139,7 @@ def test_oauth_services_sidecar_auth_contract() -> None:
     assert "-upstream=http://127.0.0.1:8454" in args
     assert "-openshift-ca=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt" in args
     assert "--cookie-secret-file=/etc/secrets/session_secret" in args
-    assert "--client-id=system:serviceaccount:test-ns:devbot-obsint-processing-proxy" in args
+    assert "--client-id=system:serviceaccount:test-ns:devbot-proxy" in args
     assert "--client-secret-file=/var/run/secrets/kubernetes.io/serviceaccount/token" in args
 
     sar = next(a for a in args if a.startswith("--openshift-sar="))

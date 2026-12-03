@@ -50,20 +50,29 @@ the other instance migrations because of the proxy and secret dependencies.
    and profile-declared egress granted directly behind
    `AGENT_DISPATCHER_PUBLIC_EGRESS_ENABLED`, removing the approval registry
    (#699).
-2. **Separate proxy decision (hard gate).** The existing obs-int team proxy
-   is reused as the sandbox services gateway — no second gateway Deployment
-   is introduced. Its new authenticated Route lands as PR #112 plus
-   app-interface !221016; dispatcher sandboxes select it per profile via
-   the reserved, secret-renderable `sandbox.env` `PROXY_URL` (Rehor #700,
-   carried by this pin; the dispatcher-side
-   `AGENT_DISPATCHER_PROFILE_GATEWAY_ENABLED` flag lands with the dispatcher
-   image bump), never a change to a legacy template. The proxy keeps its
-   existing credential set — the GlitchTip org token
-   (`obsint-processing-glitchtip`) and the registry.redhat.io account
-   (`obsint-processing-registry-redhat`) stay mounted proxy-side and are
-   never copied to Tier 2; auth is proxy-injected, never a sandbox env
-   var. The legacy bot deployments and KEDA scalers stay untouched until
-   cutover. The Route PRs must merge before any dispatcher enablement.
+2. **Separate proxy and sandbox policy (hard gate).** The existing obs-int
+   proxy is reused; no second gateway Deployment is introduced. PR #112 and
+   app-interface !221016 are merged. All three profiles select the team
+   services gateway through secret-rendered `sandbox.env` `PROXY_URL` (Rehor
+   #700). Verify the dispatcher feature flag, gateway readiness, and
+   authorization before enablement. The configured Route hostname failed
+   server-side validation because its first DNS label exceeds 63 characters;
+   the pinned dispatcher also rejects such a `PROXY_URL` before launch.
+   Correct the Route hostname separately and ensure the existing
+   `obsint-rehor-proxy-url` Secret's `proxy-url` value matches the corrected
+   origin; this PR does not set either value.
+
+   This selection is not an all-traffic proxy: at pin `6ad582c` it changes
+   the origin for the Jira, executor, screenshot, and Git service-gateway
+   rules, while memory and model use separate origins and enabled public
+   egress is separately allowed. The intended per-profile control of all
+   sandbox traffic through the selected proxy is not established by #700;
+   verify OpenShell policy and routing support before cutover. The pinned
+   policy also lacks GlitchTip and registry gateway paths; validate the
+   required runtime and end-to-end behavior rather than assuming URL
+   selection grants access. Existing GlitchTip and registry credentials
+   remain proxy-side. Legacy bot deployments and KEDA scalers stay untouched
+   until cutover.
 3. **Secret wiring (hard gate; refs in this PR, Secrets in app-interface).**
    App-interface (!221012) materializes exactly two tier-2 Kubernetes
    Secrets via External Secrets Operator `dataFrom.extract`:
@@ -73,30 +82,32 @@ the other instance migrations because of the proxy and secret dependencies.
    names, so the active secret references in the three instance
    `instance.yaml` files use the confirmed keys: `proxy-url`,
    `ccx-dev-notifications`, and `ccx-processing-team`. The vault path itself stays
-   out of this repository. The references are live: while the
-   ExternalSecrets are unsynced, rendering fails closed at deploy time,
-   which is the desired state until !221012 merges — and safe, because
-   this repository is not yet in the dispatcher's config repos. The
+   out of this repository. App-interface !221012 is merged; verify that
+   both ExternalSecrets are synced before enabling the profiles. Missing
+   references fail closed when rendered at dispatch time. The
    existing gateway-side credentials — GlitchTip
    (`obsint-processing-glitchtip`) and registry.redhat.io
    (`obsint-processing-registry-redhat`) — stay gateway-side and are NOT
-   copied to tier 2 (gate 2); sandbox access to those services flows
-   through the selected gateway with proxy-injected auth. There is no
-   GlitchTip sandbox env var: the GlitchTip host is derived from
-   `PROXY_URL` in sandbox mode, and the org token never leaves the
-   gateway. Agent-side Slack follows the established Tier 2 pattern
+   copied to tier 2 (gate 2). GlitchTip and registry sandbox access still
+   requires compatible gateway policy and end-to-end verification. Agent-side
+   Slack follows the established Tier 2 pattern
    (`sandbox.env` `SLACK_WEBHOOK_URL` plus the weekly-status override),
    and the watchduty preflights' Slack with-params
    (`obsint-jenkins-status` `webhook`, `obsint-weekly-status-update`
    `webhook`/`weeklyStatusWebhook`, #701) are declared as secret
-    references into `obsint-rehor-slack-webhooks`. Jenkins endpoints
-    are non-secret profile `with:` parameters on
-    `obsint-jenkins-status` (Jenkins preflight follow-up); no dispatcher-
-    wide endpoint wiring is needed. No secret values or paths belong in
-    this repository.
+   references into `obsint-rehor-slack-webhooks`. No secret values or paths
+   belong in this repository.
 4. Dispatcher runtime wiring: a writable persistent preflight state directory
-   (self-throttle and weekly-marker bookkeeping) and network egress from the
-   dispatcher to the Jenkins hosts and the Slack webhook endpoint.
+   (self-throttle and weekly-marker bookkeeping), and network egress from the
+   dispatcher to the Jenkins hosts and the Slack webhook endpoint. At pin
+   `6ad582c`, `obsint-jenkins-status` accepts only the `webhook` parameter;
+   it requires Jenkins instances in the dispatcher-wide
+   `AGENT_DISPATCHER_JENKINS_INSTANCES` JSON setting, not profile `with:`
+   parameters. The legacy endpoints and prefixes are in
+   `instance/watchduty/agent/.opencode/skills/triage-jenkins/triage_jenkins.py`.
+   Configure the dispatcher separately or adopt a verified per-profile
+   endpoint implementation before enablement. Also verify Jenkins access
+   from the watchduty sandbox for agent-run triage.
 5. Promote a runner image built from the pinned `dev-bot` submodule
    (`6ad582c`) and verify the configured `latest` tag resolves to it. The
    dispatcher checks out the config repository and its pinned submodule
@@ -122,9 +133,8 @@ the other instance migrations because of the proxy and secret dependencies.
    (OpenShift-Fleet/rehor#698) is merged, and this pin (`6ad582c`) carries
    it — the dispatcher-side schema now defaults `security_labels` to
    `Security`/`SecurityTracking`, matching the legacy Python. What remains
-   is deploying a dispatcher image built from this pin; enabling the
-   dispatcher on an older image would still silently drop security-label
-   grooming.
+   is verifying the deployed dispatcher contains this change; enabling an
+   older image would still silently drop security-label grooming.
 9. Validation cycles: no-work cycle; watchduty new-failure and
    recovery/cleanup cycles including the compact Slack report; mintmaker
    triage and merged-PR cleanup; weekly-status Friday announce and Monday

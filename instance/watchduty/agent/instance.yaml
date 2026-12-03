@@ -18,6 +18,7 @@ env:
   BOT_EXECUTION_ENGINE: coordinator
 sandbox:
   env:
+    PROXY_URL: "${{ secret('obsint-rehor-proxy-url', 'proxy-url') }}"
     SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor-slack-webhooks', 'ccx-dev-notifications') }}"
     WEEKLY_STATUS_SLACK_WEBHOOK_URL: "${{ secret('obsint-rehor-slack-webhooks', 'ccx-processing-team') }}"
 # Declarative preflights (REHOR-231): the complete set for this instance,

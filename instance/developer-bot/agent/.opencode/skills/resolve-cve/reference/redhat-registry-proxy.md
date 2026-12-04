@@ -96,14 +96,16 @@ services gateway Route; the registry Service Account credentials stay
 proxy-side and no new client, credential, or egress binary (including `curl`)
 is introduced. The bearer sent to the gateway is the existing opaque
 OpenShell placeholder — the supervisor replaces it with the already-minted
-token in transit, so no real token ever appears in a command, file, or
-environment dump.
+token in transit. Pass the bearer by environment-variable reference only.
+Keep shell tracing off for sandbox Skopeo commands; never print the bearer,
+dump the environment, or write the bearer to a file.
 
 Derive the gateway origin and build a task-local configuration the same way —
 Skopeo still reads only the explicit `--registries-conf` and `--registries.d`
 flags:
 
 ```bash
+set +x
 set -euo pipefail
 scratch=<task scratch directory, e.g. /tmp/opencode/CCXDEV-12345>
 # PROXY_URL selects the gateway for this profile and must be a bare https
@@ -156,10 +158,9 @@ docker:
     sigstore: https://${gateway_host}/registry.redhat.io/containers/sigstore
 EOF
 
-# The bearer is the opaque OpenShell placeholder; the supervisor swaps it for
-# the already-minted token in transit. A real token is never placed here.
+# Match the injected placeholder exactly without embedding it in this reference.
 case "${BOT_MEMORY_TOKEN:-}" in
-  openshell:resolve:env:BOT_MEMORY_TOKEN) ;;
+  'openshell:resolve:''env:BOT_MEMORY_TOKEN') ;;
   *) printf 'BOT_MEMORY_TOKEN placeholder is missing or unexpected\n' >&2; exit 1 ;;
 esac
 ```
@@ -177,6 +178,7 @@ Every Skopeo invocation in sandbox mode carries the placeholder bearer —
 `--src-registry-token "$BOT_MEMORY_TOKEN"` on `copy`:
 
 ```bash
+set +x
 skopeo --registries-conf "$scratch/registries.conf.d/90-rehor-redhat.conf" \
   --registries.d "$scratch/registries.d" inspect --no-tags \
   --registry-token "$BOT_MEMORY_TOKEN" \
